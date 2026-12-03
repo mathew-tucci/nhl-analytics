@@ -8,6 +8,9 @@ venv/
 # Env
 .env
 
+# Logs (e.g. database load runs)
+*.log
+
 # IDE
 .vscode/
 .idea/
