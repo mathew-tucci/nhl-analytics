@@ -10,7 +10,10 @@
 
 import numpy as np
 
-from nhl_analytics.play_identification import zone_entry
+from nhl_analytics.play_identification import (
+    zone_entry,
+    get_home_team_side
+)
 from goal_viz_demo import (
     get_team_goals_from_db,
     fetch_goal_frames,
@@ -78,7 +81,14 @@ if __name__ == "__main__":
 
     goal_and_team_pos = get_goals_and_teampos(DEFAULT_GAME_ID)
 
-    breakpoint()
+    # directly call the get_home_team_side method to test
+    # quickly here
+    event_id=332
+    game_id=2025020087
+    test_side = get_home_team_side(game_id, event_id)
+
+    # 12/8/26 the above code works but is a pd.df
+    # breakpoint()
 
     # check if a zone entry occured for each goal
     # zone_entry_bool = check_goals_for_zone_entries(goals)
