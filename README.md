@@ -40,6 +40,78 @@ with NHLClient() as client:
     raw = client.get("/standings/now")
 ```
 
+## Database (Supabase / Postgres)
+
+NHL data can be stored in a Postgres database (we use a free
+[Supabase](https://supabase.com) project) for SQL and pandas analysis.
+
+### Tables
+
+| Table | Key | Contents |
+|---|---|---|
+| `teams` | `id` | Every NHL franchise, incl. historical (tri-code, name) |
+| `standings` | `snapshot_date`, `team_abbrev` | One standings snapshot per team per day you load it; full API row in `raw` |
+| `games` | `id` | Every scheduled game: season, type, date, venue, state, home/away team, score |
+| `plays` | `game_id`, `event_id` | Every play-by-play event: period, clock, type (`goal`, `shot-on-goal`, `hit`, ...), rink coordinates, zone, shot type, goal replay URL; other event fields (scorer, assists, goalie, penalty, score) in `details` jsonb |
+
+`games.home_team_id` / `away_team_id` reference `teams`, and `plays.game_id`
+references `games`. The schema is in `nhl_analytics/schema.sql`. Row Level
+Security is enabled on every table with no policies, so the tables are not
+exposed through Supabase's public Data API; access is via a direct Postgres
+connection only.
+
+Rough size: ~80 KB per game of play-by-play, so about 340 MB for
+Jan 2024 – Dec 2026 (the Supabase free plan allows 500 MB).
+
+### Setup
+
+1. Create a Supabase project and save its database password.
+2. In the dashboard click **Connect → Direct → Session pooler** (works on IPv4
+   networks) and copy the URI.
+3. Copy `.env.example` to `.env` and set `DATABASE_URL` to that URI with your
+   password filled in (percent-encode special characters). `.env` is gitignored —
+   never commit it.
+4. Create the tables and load data. Every command is safe to re-run: rows are
+   upserted, and play-by-play is only fetched for finished games not yet stored.
+
+```powershell
+python workflows/databases/load_nhl.py init
+python workflows/databases/load_nhl.py teams
+python workflows/databases/load_nhl.py standings
+python workflows/databases/load_nhl.py games 2024-01-01 2026-12-03
+python workflows/databases/load_nhl.py plays 2024-01-01 2026-12-03
+```
+
+Loading plays takes a while (one API request per game). To keep a log, redirect
+output to a `.log` file (ignored by git), e.g. `... plays 2024-01-01 2026-12-03 > load.log`.
+
+### Querying
+
+```python
+from nhl_analytics import db
+
+with db.connect() as conn:
+    goals = db.query_df(conn, """
+        select g.game_date, p.period, p.time_in_period, p.x_coord, p.y_coord,
+               p.details ->> 'scoringPlayerId' as scorer_id
+        from plays p join games g on g.id = p.game_id
+        where p.type_desc_key = 'goal' and g.season = %s
+    """, (20262027,))
+```
+
+The goal visualizer can read goals straight from the database:
+
+```powershell
+python examples/goal_viz_demo.py --team NYR --season 20262027 --games 5
+python examples/rangers_first5_demo.py
+```
+
+### Sharing access
+
+To let others query an existing database, create a separate read-only login
+for them rather than sharing the `postgres` password. Alternatively they can
+point `DATABASE_URL` at their own Supabase project and run the setup above.
+
 ## Project Structure
 
 ```
@@ -47,11 +119,18 @@ nhl_analytics/
   __init__.py      # package exports
   client.py        # NHLClient — HTTP session, retries, auth
   endpoints.py     # Endpoints — high-level API methods
+  db.py            # Postgres/Supabase connection, loaders, query_df
+  schema.sql       # database tables
 examples/
   basic_usage.py
   game_analysis.py
+  goal_viz_demo.py
+  rangers_first5_demo.py
 tests/
   test_client.py
+  test_db.py
+workflows/databases/
+  load_nhl.py      # CLI to load teams, standings, games, plays
 ```
 
 ## Tests
