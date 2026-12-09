@@ -78,6 +78,12 @@ def test_query_keeps_sql_values(database):
 
 
 @needs_db
+def test_query_date_array(database):
+    out = mcp_server.query("select array[date '2026-11-01', date '2026-11-02'] as days")
+    assert out == 'days\n"[""2026-11-01"", ""2026-11-02""]"\n'
+
+
+@needs_db
 def test_query_empty_result(database):
     assert mcp_server.query("select id from teams where false") == "(0 rows)\n"
 

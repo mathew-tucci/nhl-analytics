@@ -95,7 +95,7 @@ def describe_schema() -> str:
 
 def _csv_row(row: tuple) -> list:
     """NULL as an empty field, jsonb as JSON, everything else as its str()."""
-    return ["" if v is None else json.dumps(v) if isinstance(v, (dict, list)) else v for v in row]
+    return ["" if v is None else json.dumps(v, default=str) if isinstance(v, (dict, list)) else v for v in row]
 
 
 def query(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
