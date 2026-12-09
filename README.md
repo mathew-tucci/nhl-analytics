@@ -106,6 +106,24 @@ python examples/goal_viz_demo.py --team NYR --season 20262027 --games 5
 python examples/rangers_first5_demo.py
 ```
 
+### Goal explorer (local UI)
+
+A local web page for browsing the database by team and game and watching the
+tracking replay of each goal (skaters, goalies and puck at 10 Hz, drawn on a rink).
+
+```powershell
+pip install -r requirements.txt     # or: pip install -e ".[ui]"
+python -m nhl_analytics.explorer    # then open http://127.0.0.1:5000
+```
+
+- Filter by season, team, opponent, game type and date range. A game only has
+  goals once `load_nhl.py plays` has been run for its date.
+- Click a game to list its goals; click a goal to play its replay. Space
+  pauses, the arrow keys step through goals, and the slider scrubs.
+- Replays are downloaded from the NHL on first view and cached in
+  `~/.cache/nhl_analytics/replays` (override with `NHL_REPLAY_CACHE`).
+- Links like `http://127.0.0.1:5000/#game=2026020484&goal=501` open a specific goal.
+
 ### Sharing access
 
 To let others query an existing database, create a separate read-only login
@@ -121,6 +139,8 @@ nhl_analytics/
   endpoints.py     # Endpoints — high-level API methods
   db.py            # Postgres/Supabase connection, loaders, query_df
   schema.sql       # database tables
+  replays.py       # goal tracking replay download + coordinates
+  explorer/        # local goal explorer web UI (Flask + canvas)
 examples/
   basic_usage.py
   game_analysis.py
@@ -129,6 +149,7 @@ examples/
 tests/
   test_client.py
   test_db.py
+  test_explorer.py
 workflows/databases/
   load_nhl.py      # CLI to load teams, standings, games, plays
 ```
