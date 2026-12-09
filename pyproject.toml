@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 ui = [
     "flask>=3.0,<4",
+    "matplotlib>=3.8.0",
 ]
 dev = [
     "pytest>=8.0.0",
