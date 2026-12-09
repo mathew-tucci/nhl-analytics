@@ -127,6 +127,10 @@ async function selectGame(id, goalEvent) {
     const game = await api(`/api/games/${id}`);
     if (token !== state.loadToken) return;
     state.game = game;
+    state.replay = state.tracks = null;
+    state.goalIdx = -1;
+    $("goal-title").textContent = "";
+    history.replaceState(null, "", `#game=${id}`);
     for (const li of $("games").children) li.classList.toggle("selected", Number(li.dataset.id) === id);
     renderGame();
     const idx = goalEvent != null ? game.goals.findIndex((g) => g.event_id === goalEvent) : -1;
