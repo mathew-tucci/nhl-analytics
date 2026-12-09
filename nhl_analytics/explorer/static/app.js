@@ -13,6 +13,15 @@ async function api(path) {
   return body;
 }
 
+// Enter/Space on a focused row (not on a link or button inside it).
+function onActivate(fn) {
+  return (e) => {
+    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    fn();
+  };
+}
+
 function setStatus(msg) { $("status").textContent = msg || ""; }
 
 function el(tag, attrs = {}, ...children) {
@@ -105,7 +114,7 @@ function renderGames() {
     const cls = (side) => !played ? "" : (side === "home") === homeWon ? "winner" : "loser";
     const badge = g.plays === 0 ? "plays not loaded" : `${g.goals} goals · ${g.replays} replays`;
     const li = el("li", { "data-id": g.id, tabindex: "0", role: "button", onclick: () => selectGame(g.id),
-                          onkeydown: (e) => { if (e.key === "Enter") selectGame(g.id); } },
+                          onkeydown: onActivate(() => selectGame(g.id)) },
       el("span", { class: "matchup" },
         el("span", { class: cls("away") }, `${g.away} ${played ? g.away_score : ""}`),
         " @ ",
@@ -164,7 +173,7 @@ function renderGame() {
                           title: goal.has_replay ? "Play replay" : "No tracking replay for this goal",
                           tabindex: goal.has_replay ? "0" : "-1", role: "button",
                           onclick: () => goal.has_replay && selectGoal(i),
-                          onkeydown: (e) => { if (e.key === "Enter" && goal.has_replay) selectGoal(i); } },
+                          onkeydown: onActivate(() => goal.has_replay && selectGoal(i)) },
       el("span", { class: "when" }, `${periodLabel(goal)} ${goal.period_type === "SO" ? "" : goal.time_in_period}`),
       el("span", { class: "who" },
         `${goal.team} · ${goal.scorer || (goal.scorer_id ? `#${goal.scorer_id}` : "Unknown")}`,
@@ -412,7 +421,10 @@ $("next").addEventListener("click", () => step(1));
 $("scrub").addEventListener("input", (e) => { state.t = Number(e.target.value); state.playing = false; $("play").textContent = "Play"; drawFrame(); });
 for (const id of ["trails", "numbers"]) $(id).addEventListener("change", drawFrame);
 document.addEventListener("keydown", (e) => {
-  if (["INPUT", "SELECT"].includes(document.activeElement.tagName) && e.key !== " ") return;
+  if (e.defaultPrevented) return;
+  const focus = document.activeElement;
+  if (e.key === " " && (["BUTTON", "A"].includes(focus.tagName) || focus.getAttribute("role") === "button")) return;
+  if (["INPUT", "SELECT"].includes(focus.tagName) && e.key !== " ") return;
   if (e.key === " ") { e.preventDefault(); togglePlay(); }
   else if (e.key === "ArrowRight") step(1);
   else if (e.key === "ArrowLeft") step(-1);
