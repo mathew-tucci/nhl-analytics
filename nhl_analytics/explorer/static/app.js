@@ -105,7 +105,8 @@ function renderGames() {
     const homeWon = played && g.home_score > g.away_score;
     const cls = (side) => !played ? "" : (side === "home") === homeWon ? "winner" : "loser";
     const badge = g.plays === 0 ? "plays not loaded" : `${g.goals} goals · ${g.replays} replays`;
-    const li = el("li", { "data-id": g.id, onclick: () => selectGame(g.id) },
+    const li = el("li", { "data-id": g.id, tabindex: "0", role: "button", onclick: () => selectGame(g.id),
+                          onkeydown: (e) => { if (e.key === "Enter") selectGame(g.id); } },
       el("span", { class: "matchup" },
         el("span", { class: cls("away") }, `${g.away} ${played ? g.away_score : ""}`),
         " @ ",
@@ -158,7 +159,9 @@ function renderGame() {
     const color = goal.team === g.home ? COLORS.home : COLORS.away;
     const li = el("li", { style: `--c:${color}`, class: goal.has_replay ? "" : "no-replay",
                           title: goal.has_replay ? "Play replay" : "No tracking replay for this goal",
-                          onclick: () => goal.has_replay && selectGoal(i) },
+                          tabindex: goal.has_replay ? "0" : "-1", role: "button",
+                          onclick: () => goal.has_replay && selectGoal(i),
+                          onkeydown: (e) => { if (e.key === "Enter" && goal.has_replay) selectGoal(i); } },
       el("span", { class: "when" }, `${periodLabel(goal)} ${goal.period_type === "SO" ? "" : goal.time_in_period}`),
       el("span", { class: "who" },
         `${goal.team} · ${goal.scorer || (goal.scorer_id ? `#${goal.scorer_id}` : "Unknown")}`,
