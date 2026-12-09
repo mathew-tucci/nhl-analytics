@@ -18,7 +18,9 @@ function onActivate(fn) {
   return (e) => {
     if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
-    fn();
+    // Clicking a row focuses it, so Space on the already-selected row means play/pause.
+    if (e.key === " " && e.currentTarget.classList.contains("selected")) togglePlay();
+    else fn();
   };
 }
 
