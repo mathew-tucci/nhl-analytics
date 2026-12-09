@@ -48,6 +48,7 @@ where (%(season)s::int is null or g.season = %(season)s)
   and (%(date_from)s::date is null or g.game_date >= %(date_from)s)
   and (%(date_to)s::date is null or g.game_date <= %(date_to)s)
   and (%(id)s::bigint is null or g.id = %(id)s)
+  and (not %(replays_only)s or pc.replays > 0)
 order by g.game_date desc, g.id desc
 limit %(limit)s
 """
@@ -162,6 +163,7 @@ def create_app(cache_dir: Optional[Path] = None) -> Flask:
             "date_from": _arg("date_from", date.fromisoformat),
             "date_to": _arg("date_to", date.fromisoformat),
             "id": None,
+            "replays_only": _arg("replays_only") in ("1", "true"),
             "limit": MAX_GAMES,
         }
         return jsonify(_fetch(GAMES_SQL, params))
@@ -170,7 +172,7 @@ def create_app(cache_dir: Optional[Path] = None) -> Flask:
     def game(game_id: int):
         rows = _fetch(GAMES_SQL, {
             "season": None, "game_type": None, "team": None, "opponent": None,
-            "date_from": None, "date_to": None, "id": game_id, "limit": 1,
+            "date_from": None, "date_to": None, "id": game_id, "replays_only": False, "limit": 1,
         })
         if not rows:
             abort(404, f"Game {game_id} is not in the database.")

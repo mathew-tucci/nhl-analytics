@@ -83,6 +83,7 @@ async function loadGames() {
   for (const id of ["season", "team", "opponent", "game_type", "date_from", "date_to"]) {
     if ($(id).value) params.set(id, $(id).value);
   }
+  if ($("only_replays").checked) params.set("replays_only", "1");
   try {
     setStatus("");
     state.games = await api(`/api/games?${params}`);
@@ -93,12 +94,10 @@ async function loadGames() {
 }
 
 function renderGames() {
-  const only = $("only_replays").checked;
-  const games = only ? state.games.filter((g) => g.replays > 0) : state.games;
-  const hidden = state.games.length - games.length;
+  const games = state.games;
   $("game-count").textContent = `${games.length} game${games.length === 1 ? "" : "s"}` +
-    (hidden ? ` (${hidden} without replays hidden)` : "") +
-    (state.games.length >= 500 ? " - showing the latest 500, narrow the filters" : "");
+    ($("only_replays").checked ? " with goal replays" : "") +
+    (games.length >= 500 ? " - showing the latest 500, narrow the filters" : "");
   const team = $("team").value;
   $("games").replaceChildren(...games.map((g) => {
     const played = g.home_score != null && g.away_score != null;
@@ -401,7 +400,7 @@ function readHash() {
 // ---------- wiring ----------
 $("season").addEventListener("change", async () => { await loadTeams(); loadGames(); });
 for (const id of ["team", "opponent", "game_type", "date_from", "date_to"]) $(id).addEventListener("change", loadGames);
-$("only_replays").addEventListener("change", renderGames);
+$("only_replays").addEventListener("change", loadGames);
 $("filters").addEventListener("submit", (e) => e.preventDefault());
 $("play").addEventListener("click", togglePlay);
 $("prev").addEventListener("click", () => step(-1));

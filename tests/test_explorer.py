@@ -43,6 +43,10 @@ def test_games_passes_filters_and_rejects_bad_input(client, monkeypatch):
     params = calls[0]
     assert params["season"] == 20262027 and params["team"] == "NYR"
     assert str(params["date_from"]) == "2026-10-01"
+    assert params["replays_only"] is False
+
+    client.get("/api/games?replays_only=1")
+    assert calls[1]["replays_only"] is True
 
     resp = client.get("/api/games?season=abc")
     assert resp.status_code == 400 and "season" in resp.get_json()["error"]
