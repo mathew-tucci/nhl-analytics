@@ -12,6 +12,7 @@ dependencies = [
     "pandas>=2.0.0",
     "python-dotenv>=1.0.0",
     "psycopg[binary]>=3.2.10,<4",
+    "mcp>=2.3,<3",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,9 @@ dev = [
     "responses>=0.25.0",
     "python-dotenv>=1.0.0",
 ]
+
+[project.scripts]
+nhl-mcp = "nhl_analytics.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["nhl_analytics*"]

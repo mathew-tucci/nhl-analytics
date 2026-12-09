@@ -112,6 +112,58 @@ To let others query an existing database, create a separate read-only login
 for them rather than sharing the `postgres` password. Alternatively they can
 point `DATABASE_URL` at their own Supabase project and run the setup above.
 
+### MCP server
+
+`nhl_analytics/mcp_server.py` exposes the database to MCP clients (Devin,
+Claude Desktop, Cursor, ...) over stdio:
+
+| Tool | What it does |
+|---|---|
+| `describe_schema` | Tables, columns and types |
+| `query` | One read-only SQL statement (30 s timeout), rows as CSV |
+| `load_teams`, `load_standings` | Same as the `teams` / `standings` CLI commands |
+| `load_games` | Upsert games between two dates |
+| `load_plays` | Play-by-play for finished games without plays, `max_games` (default 25) per call |
+
+Set `NHL_MCP_READ_ONLY=1` to expose only `describe_schema` and `query`.
+
+Run it with `python -m nhl_analytics.mcp_server`, or `nhl-mcp` after
+`pip install -e .`. The server reads `DATABASE_URL` from the environment (or
+`.env` in the working directory). Example client config (Claude Desktop /
+Cursor `mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "nhl-db": {
+      "command": "/path/to/nhl-analytics/.venv/bin/python",
+      "args": ["-m", "nhl_analytics.mcp_server"],
+      "env": {"DATABASE_URL": "postgresql://...", "NHL_MCP_READ_ONLY": "1"}
+    }
+  }
+}
+```
+
+In Devin, add it under **Settings → MCP servers → Add custom server** (STDIO)
+with the same command and `DATABASE_URL` as a secret.
+
+`query` runs in a read-only transaction, but for a server others use, connect
+as a read-only login instead of `postgres`. Because Row Level Security is on
+with no policies, that login also needs a `select` policy on each table:
+
+```sql
+create role mcp_reader login password '...';
+grant usage on schema public to mcp_reader;
+grant select on teams, standings, games, plays to mcp_reader;
+create policy mcp_reader_select on teams for select to mcp_reader using (true);
+create policy mcp_reader_select on standings for select to mcp_reader using (true);
+create policy mcp_reader_select on games for select to mcp_reader using (true);
+create policy mcp_reader_select on plays for select to mcp_reader using (true);
+```
+
+On the Supabase session pooler its username is `mcp_reader.<project-ref>`.
+Use `NHL_MCP_READ_ONLY=1` with this login, since the loaders need write access.
+
 ## Project Structure
 
 ```
@@ -120,6 +172,7 @@ nhl_analytics/
   client.py        # NHLClient — HTTP session, retries, auth
   endpoints.py     # Endpoints — high-level API methods
   db.py            # Postgres/Supabase connection, loaders, query_df
+  mcp_server.py    # MCP server: schema, read-only SQL, loaders
   schema.sql       # database tables
 examples/
   basic_usage.py
@@ -129,6 +182,7 @@ examples/
 tests/
   test_client.py
   test_db.py
+  test_mcp_server.py
 workflows/databases/
   load_nhl.py      # CLI to load teams, standings, games, plays
 ```
