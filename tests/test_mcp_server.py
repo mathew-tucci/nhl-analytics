@@ -70,6 +70,11 @@ def test_query_truncates(database):
 
 
 @needs_db
+def test_query_empty_result(database):
+    assert mcp_server.query("select id from teams where false") == "(0 rows)\n"
+
+
+@needs_db
 @pytest.mark.parametrize("sql", [
     "delete from teams",
     "commit; delete from teams",

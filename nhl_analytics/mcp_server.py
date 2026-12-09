@@ -12,6 +12,7 @@ expose only the read tools.
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 from typing import Callable, Optional
 
@@ -99,12 +100,16 @@ def query(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
     """
     max_rows = max(1, max_rows)
     with _read_connection() as conn, conn.cursor() as cur:
-        # A prepared statement can't contain multiple commands, so a
-        # "commit; ..." can't escape the read-only transaction.
-        cur.execute(sql, prepare=True)
-        if cur.description is None:
-            return cur.statusmessage or "OK"
-        rows = cur.fetchmany(max_rows + 1)
+        # stream() fetches rows one at a time, so only max_rows + 1 are held in
+        # memory. It uses the extended protocol, which rejects multiple
+        # commands, so a "commit; ..." can't escape the read-only transaction.
+        stream = cur.stream(sql)
+        try:
+            rows = list(itertools.islice(stream, max_rows + 1))
+        finally:
+            stream.close()
+        if cur.description is None:  # stream() only sets it once a row arrives
+            return "(0 rows)\n"
         columns = [c.name for c in cur.description]
     out = pd.DataFrame(rows[:max_rows], columns=columns).to_csv(index=False)
     if len(rows) > max_rows:
