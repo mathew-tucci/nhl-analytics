@@ -11,12 +11,14 @@ expose only the read tools.
 
 from __future__ import annotations
 
+import csv
 import functools
+import io
 import itertools
+import json
 import os
 from typing import Callable, Optional
 
-import pandas as pd
 import psycopg
 import requests
 from mcp.server.mcpserver import MCPServer
@@ -91,6 +93,11 @@ def describe_schema() -> str:
     return "\n".join(lines) or "No tables found. Run load_nhl.py init first."
 
 
+def _csv_row(row: tuple) -> list:
+    """NULL as an empty field, jsonb as JSON, everything else as its str()."""
+    return ["" if v is None else json.dumps(v) if isinstance(v, (dict, list)) else v for v in row]
+
+
 def query(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
     """Run one read-only SQL statement and return the rows as CSV.
 
@@ -111,7 +118,11 @@ def query(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
         if cur.description is None:  # stream() only sets it once a row arrives
             return "(0 rows)\n"
         columns = [c.name for c in cur.description]
-    out = pd.DataFrame(rows[:max_rows], columns=columns).to_csv(index=False)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(columns)
+    writer.writerows(map(_csv_row, rows[:max_rows]))
+    out = buf.getvalue()
     if len(rows) > max_rows:
         out += f"(truncated to {max_rows} rows)\n"
     return out

@@ -70,6 +70,14 @@ def test_query_truncates(database):
 
 
 @needs_db
+def test_query_keeps_sql_values(database):
+    out = mcp_server.query(
+        "select * from (values (5, '{\"a\": 1}'::jsonb), (null, null)) v(score, details)"
+    )
+    assert out == 'score,details\n5,"{""a"": 1}"\n,\n'
+
+
+@needs_db
 def test_query_empty_result(database):
     assert mcp_server.query("select id from teams where false") == "(0 rows)\n"
 
