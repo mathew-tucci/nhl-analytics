@@ -138,9 +138,9 @@ async function selectGame(id, goalEvent) {
     const game = await api(`/api/games/${id}`);
     if (token !== state.loadToken) return;
     state.game = game;
-    state.replay = state.tracks = null;
     state.goalIdx = -1;
     $("goal-title").textContent = "";
+    resetPlayer();
     history.replaceState(null, "", `#game=${id}`);
     for (const li of $("games").children) li.classList.toggle("selected", Number(li.dataset.id) === id);
     renderGame();
@@ -198,7 +198,7 @@ async function selectGoal(i) {
   $("goal-title").textContent = `${periodLabel(goal)} ${goal.time_in_period} · ${goal.team} goal by ` +
     `${goal.scorer || "unknown"}${goal.goalie ? ` on ${goal.goalie}` : ""}`;
   history.replaceState(null, "", `#game=${g.id}&goal=${goal.event_id}`);
-  state.replay = null;
+  resetPlayer();
   showPlayerMsg("Loading replay...");
   const token = ++state.loadToken;
   try {
@@ -211,10 +211,20 @@ async function selectGoal(i) {
     state.playing = true;
     $("play").textContent = "Pause";
     $("scrub").max = replay.frames.length - 1;
+    for (const id of ["play", "scrub"]) $(id).disabled = false;
     showPlayerMsg(null);
   } catch (err) {
     if (token === state.loadToken) showPlayerMsg(err.message);
   }
+}
+
+function resetPlayer() {
+  state.replay = state.tracks = null;
+  state.t = 0;
+  $("clock").textContent = "";
+  $("scrub").max = 0;
+  $("scrub").value = 0;
+  for (const id of ["play", "scrub"]) $(id).disabled = true;
 }
 
 function step(delta) {
