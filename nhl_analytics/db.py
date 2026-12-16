@@ -32,8 +32,11 @@ FINAL_STATES = ("OFF", "FINAL")
 PLAY_COLUMN_KEYS = ("eventOwnerTeamId", "xCoord", "yCoord", "zoneCode", "shotType")
 
 
-def connect(url: Optional[str] = None) -> psycopg.Connection:
-    """Open a connection. Commits on clean ``with`` exit, rolls back on error."""
+def connect(url: Optional[str] = None, **kwargs: Any) -> psycopg.Connection:
+    """Open a connection. Commits on clean ``with`` exit, rolls back on error.
+
+    Extra keyword arguments are passed to ``psycopg.connect``.
+    """
     load_dotenv()
     url = url or os.getenv("DATABASE_URL")
     if not url:
@@ -41,7 +44,7 @@ def connect(url: Optional[str] = None) -> psycopg.Connection:
             "DATABASE_URL is not set. Copy .env.example to .env and paste your "
             "Supabase connection string (Project > Connect > Session pooler)."
         )
-    return psycopg.connect(url)
+    return psycopg.connect(url, **kwargs)
 
 
 def init_schema(conn: psycopg.Connection) -> None:

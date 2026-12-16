@@ -9,3 +9,4 @@ mplhockey
 matplotlib>=3.8.0
 psycopg[binary]>=3.2.10,<4
 flask>=3.0,<4
+mcp>=2.3,<3
