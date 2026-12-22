@@ -1,0 +1,5 @@
+torch==2.8.0
+torchvision==0.23.0
+opencv-python-headless>=4.10.0,<6
+ultralytics==8.4.254
+git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4
