@@ -21,3 +21,8 @@ Thumbs.db
 
 # Visualization from examples
 examples/data/
+
+# Downloaded videos, model weights, and generated datasets
+data/
+models/
+*.pt

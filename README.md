@@ -182,6 +182,66 @@ create policy mcp_reader_select on plays for select to mcp_reader using (true);
 On the Supabase session pooler its username is `mcp_reader.<project-ref>`.
 Use `NHL_MCP_READ_ONLY=1` with this login, since the loaders need write access.
 
+
+## Video Segmentation Training Data
+
+The `workflows/vision` utilities build a lightweight-model dataset from NHL
+condensed-game video. They require `ffmpeg` on the system path. The downloader
+resolves each game's public condensed-game video from NHL/Brightcove metadata,
+preferring the 1080p HLS rendition when available. The exporter samples frames,
+prompts SAM2
+with object-detector boxes, and writes normalized polygons in YOLO segmentation
+format.
+
+```bash
+# one-time vision setup
+.venv/bin/pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/pip install -r requirements-vision.txt
+mkdir -p models
+wget -O models/sam2.1_hiera_tiny.pt \
+  https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt
+wget -O models/yolo11n.pt \
+  https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.pt
+
+# download games and build the dataset
+.venv/bin/python workflows/vision/download_condensed_games.py \
+  2026020568 2026020569 2026020570 2026020571 2026020572 \
+  2026020573 2026020574 2026020575 2026020576 2026020577
+.venv/bin/python workflows/vision/prepare_sam2_dataset.py --workers 4
+```
+
+The default mode segments detector-prompted `person` instances. SAM2 supplies
+the masks and the detector supplies the class. Use `--prompt-classes` with any
+classes present in the detector, or `--mode automatic` for class-agnostic SAM2
+automatic masks exported as the single `object` class. The COCO `person` class
+is broad, so visible referees, coaches and spectators can be pseudo-labeled
+alongside players; audit `frames.jsonl` or add a filtering stage if a
+player-only dataset is required.
+
+Generated output is intentionally not committed:
+
+```text
+data/sam2_yolo_dataset/
+  images/all/       # canonical sampled frames
+  labels/all/       # canonical YOLO segmentation polygons
+  metadata/all/     # per-frame resume and audit cache
+  images/train/     # training-frame hard links
+  images/val/       # validation-frame hard links, split by game
+  labels/train/
+  labels/val/
+  dataset.yaml      # Ultralytics dataset config
+  frames.jsonl      # frame and object metadata for auditing
+  manifest.json     # export summary
+```
+
+Tune density with `--sample-interval` (seconds between frames), quality with
+`--detector-conf`, and throughput with `--workers`. Frame metadata is written
+incrementally, so rerunning the command after an interruption resumes frames
+that already have compatible image, label and metadata files. Changing export
+classes, detector settings, sizing or filtering invalidates affected cached
+frames, as does replacing the source video. On CPU, four to six workers is a
+reasonable default for the tiny SAM2 checkpoint.
+
 ## Project Structure
 
 ```
@@ -206,6 +266,9 @@ tests/
   test_mcp_server.py
 workflows/databases/
   load_nhl.py      # CLI to load teams, standings, games, plays
+workflows/vision/
+  download_condensed_games.py  # NHL condensed-video downloader
+  prepare_sam2_dataset.py      # SAM2 to YOLO segmentation exporter
 ```
 
 ## Tests
