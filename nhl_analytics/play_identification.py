@@ -21,7 +21,7 @@
 import numpy as np
 
 # imports from rink will help us with these IDs
-from nhl_analytics.rink import BLUE_LINE_X
+from nhl_analytics.rink import BLUE_LINE_X, sprite_to_feet
 # from nhl_analytics.db import (
 #     query_df,
 #     connect
@@ -31,33 +31,14 @@ from nhl_analytics import db
 # might be best to move this function to db, but
 # keeping it here for now:
 def get_home_team_side(game_id, event_id):
-    # def get_team_goals_from_db(team: str, season: int, n_games: int = 1) -> list[dict]:
-
-    # assume the default databse
+    # assume the default database
     with db.connect() as conn:
-            # SELECT home_defending_side FROM plays WHERE (event_id=332 AND game_id=2025020087)
-            # ^ this returns the home defending side.
-            #
-            # we'll also need to figure out whether home or away scored...
-            # so there will be another level to this.
-
-            sql_query_str = f"SELECT home_defending_side FROM plays WHERE (event_id={event_id} AND game_id={game_id});"
-            home_team_side = db.query_df(
-                            conn,
-                            sql_query_str
-                        )
-                        
-            # home_team_side = db.query_df(
-            #     conn,
-            #     """
-            #     select g.id as game_id, g.game_date, a.tri_code as away, h.tri_code as home,
-            #         g.away_score, g.home_score
-            #     """
-            # )
-            # if games.empty:
-            #     raise SystemExit(f"No {team} regular-season games for {season} in the database.")
-            
-            return home_team_side
+        home_team_side = db.query_df(
+            conn,
+            "SELECT home_defending_side FROM plays WHERE event_id = %s AND game_id = %s",
+            (event_id, game_id),
+        )
+        return home_team_side
 
 
 # method for checking what zone the puck is in
@@ -73,56 +54,136 @@ def getZone(puck):
 
     return 0
 
-def isInOzone(puck0, goal_sprite):
-    return 'aaaa'
+# consider defining a special function that is a 'not'-like funciton
+# to help with determining zone.
+def get_oppo_zone(zone):
+    if zone == 'left':
+        oppo_zone = 'right'
+    else:
+        oppo_zone = 'left'
 
-# no clue how to best implement this
-def zone_entry(goal_sprite):
+    return oppo_zone
+
+def get_ozone(period, scoring_team_type, home_team_side):
+    """Determine the scoring team's offensive zone side ('left' or 'right').
+
+    ``home_team_side`` (from ``plays.home_defending_side`` / NHL API
+    ``homeTeamDefendingSide``) already changes each period and gives the side
+    the home team is defending *during that play's period* — not just at the
+    start of the game. No period-parity flip is needed.
     """
-    
-        Identifies zone entries from player tracking data.
+    if home_team_side not in ("left", "right"):
+        raise ValueError(f"home_team_side must be 'left' or 'right', got {home_team_side!r}")
 
-        Various methods and filters will need to be tested!
-    
+    home_team_dzone = home_team_side
+
+    team_type = str(scoring_team_type).lower()
+    if team_type == "home":
+        scoring_team_ozone = get_oppo_zone(home_team_dzone)
+    elif team_type == "away":
+        scoring_team_ozone = home_team_dzone
+    else:
+        raise ValueError(f"scoring_team_type must be 'Home' or 'Away', got {scoring_team_type!r}")
+
+    return scoring_team_ozone
+
+# intentionally expose inputs to the 'model' / filter / equation to make this
+# easier to understand.
+#
+# might need to add functions to define 'event_has...' vs. 'goal_has...' as a
+# goal comes from the nhl api and has a zone code that can tell us if the
+# goal was scored from outside the blue. I guess for non-goals / generic events
+# it might be easier, but distinguishing btw a dump and a controlled entry could
+# be nice - need to think about how to do this.
+def has_ozone_entry(puck, period, scoring_team_type, home_team_side, zone_code):
     """
+        puck: (N, 2) array of (x, y) puck coordinates in feet from center ice across goal frames.
+        period: period when the goal was scored
+        scoring_team_type: which team scored ('Home' or 'Away')
+        home_team_side: side of the rink the home team defends in this period ('right' or 'left')
+        zone_code: NHL play zone code for the goal ('O', 'N', 'D', or None)
+    """
+    if len(puck) == 0:
+        return False
 
-    # 0. figure out who scored (this is likely already stored in the DB)
-    # (need to orient which way the puck is traveling / which line to check)
-    #
-    # I'm gonna guess for now and say that the away team is always on the
-    # left of the plots, and sides change after each period.
-    #
-    # this is definitely not true after checking the first 3 ranger games;
-    # I'm not sure if there's a rule for this.
+    # 1. determine where the ozone is (for the scoring team)
+    ozone = get_ozone(period, scoring_team_type, home_team_side)
 
-    # NOTE: there could be an easier way. the goal itself
-    #       will likely contain other information (player 
-    #       positions when the goal is scored) that can be
-    #       used to figure this out; puck location
-    #       could also be used.
-    #
-    #       it could be worth implementing and testing these
-    #       on the *entire* databse to verify that they
-    #       work as intended!
+    # 2. check for the puck being out of the ozone in one frame and in the ozone in
+    #    a following frame.
+    if ozone == 'left':
+        # find all time points when the puck is out of the ozone
+        not_in_ozone_list = puck[:, 0] > (BLUE_LINE_X * -1)
+    elif ozone == 'right':
+        # find all time points when the puck is out of the ozone
+        not_in_ozone_list = puck[:, 0] < BLUE_LINE_X
+    else:
+        raise ValueError("ozone must be 'left' or 'right'")
 
-    # 0. approah A: home team defending side query
+    not_in_ozone = np.where(not_in_ozone_list)[0]
+    if len(not_in_ozone) == 0:
+        return False
 
-    # TODO: add a sign or other means of orienting this
+    ozone_entry_bool = True
 
-    # 1. get the initial puck position
-    puck0 = np.zeros(2)
-    puck0[0] = goal_sprite['frames'][0]['onIce']['1']['x']
-    puck0[1] = goal_sprite['frames'][0]['onIce']['1']['y']
+    # assuming that the puck doesn't return to the ozone after
+    # an angry defenseman shoots the puck down the ice, if the last
+    # frame has the puck out of the ozone and the puck only exited
+    # once (contiguous run with no re-entry gap), flag as not an entry.
+    ozone_frame_tracker = np.diff(not_in_ozone)
+    no_reentry_gap = (len(ozone_frame_tracker) == 0) or (np.max(ozone_frame_tracker) == 1)
 
-    # 2. unless the goal was scored from outside the blue line,
-    #    the initial puck position alone can determine if a zone
-    #    entry occured.
-    #
-    #   TODO: if cheap, it's likely worth adding this filter
+    if not_in_ozone_list[-1] and no_reentry_gap:
+        ozone_entry_bool = False
 
-    zone_entry = 0
+    # also filter goals scored from outside the offensive zone when there was
+    # only a single contiguous stretch outside the ozone (e.g. shot from NZ/DZ).
+    if (zone_code != 'O') and no_reentry_gap:
+        ozone_entry_bool = False
 
-    if not isInOzone(puck0, goal_sprite):
-        zone_entry = 1
+    return ozone_entry_bool
 
-    return zone_entry
+
+def extract_puck_positions(goal_sprite):
+    """Extract (N, 2) puck (x, y) coordinates in feet from center ice across frames."""
+    coords = []
+    for frame in goal_sprite.get("frames", []):
+        on_ice = frame.get("onIce") or {}
+        puck_obj = on_ice.get("1")
+        if puck_obj is None:
+            puck_obj = next((obj for obj in on_ice.values() if not obj.get("teamId")), None)
+        if puck_obj is not None:
+            coords.append(sprite_to_feet(puck_obj["x"], puck_obj["y"]))
+    if not coords:
+        return np.empty((0, 2), dtype=float)
+    return np.asarray(coords, dtype=float)
+
+
+def zone_entry(goal_sprite, game_info):
+    """Identify whether a zone entry occurred in a goal's tracking frames.
+
+    Parameters
+    ----------
+    goal_sprite : dict
+        Dict containing ``"frames"`` (raw NHL sprite JSON frames).
+    game_info : dict
+        Play/game metadata from Postgres (e.g. from ``db.game_goals``):
+        ``period``, ``home_defending_side`` (or ``home_team_side``),
+        ``zone_code``, and either ``scoring_team_type`` ('Home'/'Away') or
+        ``event_owner_team_id`` + ``home_team_id``.
+    """
+    # 1. get puck positions in feet from center ice across all goal frames
+    puck = extract_puck_positions(goal_sprite)
+
+    # 2. get pertinent information regarding team orientations
+    period = game_info["period"]
+    scoring_team_type = game_info.get("scoring_team_type")
+    if scoring_team_type is None:
+        scoring_team_type = (
+            "Home" if game_info["event_owner_team_id"] == game_info["home_team_id"] else "Away"
+        )
+    home_team_side = game_info.get("home_defending_side") or game_info.get("home_team_side")
+    zone_code = game_info.get("zone_code")
+
+    # 3. detect whether the puck entered the scoring team's offensive zone
+    return int(has_ozone_entry(puck, period, scoring_team_type, home_team_side, zone_code))

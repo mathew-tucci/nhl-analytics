@@ -21,3 +21,6 @@ Thumbs.db
 
 # Visualization from examples
 examples/data/
+
+# Local SQLite databases / replay caches
+data/

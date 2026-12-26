@@ -1,23 +1,27 @@
 """Visualize all goals from a specific NHL game using Edge tracking sprites.
 
-For each goal event in the game's play-by-play, this script downloads the
-player-tracking sprite JSON from wsr.nhle.com and animates it with matplotlib.
+For each goal event in the game's play-by-play, this script loads the
+player-tracking sprite JSON from wsr.nhle.com (or optionally from the local
+SQLite replay database ``data/goal_replays.db``) and animates it with matplotlib.
 
-Run:  python examples\\help_goal_demo.py
-
-Or pull the goals from the database (a team's first N regular-season games):
-      python examples\\goal_viz_demo.py --team NYR --season 20262027 --games 5
+Examples:
+    python examples/goal_viz_demo.py
+    python examples/goal_viz_demo.py --team NYR --season 20262027 --games 5
+    python examples/goal_viz_demo.py --team NYR --season 20262027 --games 5 --local
+    python examples/goal_viz_demo.py --local
+    python examples/goal_viz_demo.py --local --game-id 2025020087
 """
 
 import argparse
+from pathlib import Path
+from typing import Optional, Sequence
 
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
-import requests
 from matplotlib.lines import Line2D
 from matplotlib.widgets import Button
 
-from nhl_analytics import NHLClient, db
+from nhl_analytics import NHLClient, db, replays
 from nhl_analytics.rink import draw_rink_markings, sprite_to_feet
 
 DEFAULT_GAME_ID = 2026020151
@@ -54,26 +58,30 @@ def get_team_goals_from_db(team: str, season: int, n_games: int = 1) -> list[dic
         )
         if games.empty:
             raise SystemExit(f"No {team} regular-season games for {season} in the database.")
-        goals = db.query_df(
-            conn,
-            """
-            select g.id as game_id, g.season, g.game_date, a.tri_code as away, h.tri_code as home,
-                   p.event_id, p.period, p.period_type, p.time_in_period, o.tri_code as team,
-                   (p.details ->> 'awayScore')::int as away_score,
-                   (p.details ->> 'homeScore')::int as home_score
-            from plays p
-            join games g on g.id = p.game_id
-            join teams h on h.id = g.home_team_id
-            join teams a on a.id = g.away_team_id
-            left join teams o on o.id = p.event_owner_team_id
-            where p.game_id = any(%s) and p.type_desc_key = 'goal'
-            order by g.start_time_utc, p.sort_order
-            """,
-            (games["game_id"].tolist(),),
-        )
+        goals = db.game_goals(conn, games["game_id"].tolist())
     print("Games:\n" + games.to_string(index=False))
     print("Goals:\n" + (goals.to_string(index=False) if not goals.empty else "none"))
     return goals.to_dict("records")
+
+
+def get_goals_from_sqlite(
+    *,
+    game_ids: Optional[Sequence[int]] = None,
+    season: Optional[int] = None,
+    db_path: Optional[Path | str] = None,
+    limit: Optional[int] = None,
+) -> list[dict]:
+    """Load saved goal replays directly from the local SQLite database."""
+    conn = replays.connect_replay_db(db_path)
+    try:
+        return replays.load_saved_replays(
+            conn,
+            game_ids=game_ids,
+            season=season,
+            limit=limit,
+        )
+    finally:
+        conn.close()
 
 
 def goal_label(g: dict) -> str:
@@ -86,23 +94,9 @@ def goal_label(g: dict) -> str:
     )
 
 
-def fetch_sprite_json(session: requests.Session, game_id: int, season: str, event_id: int) -> list:
+def fetch_sprite_json(session, game_id: int, season: str, event_id: int, url: Optional[str] = None) -> list:
     """Download one goal's tracking frames from wsr.nhle.com."""
-    page_url = f"https://www.nhl.com/ppt-replay/goal/{game_id}/{event_id}/"
-    json_url = f"https://wsr.nhle.com/sprites/{season}/{game_id}/ev{event_id}.json"
-
-    # Hit the HTML page once per event for cookies/referer
-    session.get(page_url, headers={"Accept": "text/html,application/xhtml+xml"})
-    resp = session.get(
-        json_url,
-        headers={
-            "Accept": "application/json, text/plain, */*",
-            "Origin": "https://www.nhl.com",
-            "Referer": page_url,
-        },
-    )
-    resp.raise_for_status()
-    return resp.json()
+    return replays.fetch_sprite_json(session, game_id, season, event_id, url=url)
 
 
 def animate_goals(goals: list[dict]):
@@ -201,53 +195,79 @@ def animate_goals(goals: list[dict]):
     plt.close(fig)
 
 
-def fetch_goal_frames(goals: list[dict]) -> list[dict]:
-    """Attach tracking frames to each goal dict (needs game_id, season, event_id); drops failures."""
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-    })
+def fetch_goal_frames(
+    goals: list[dict],
+    *,
+    use_sqlite: bool = False,
+    db_path: Optional[Path | str] = None,
+    force: bool = False,
+) -> list[dict]:
+    """Attach tracking frames to each goal dict (needs game_id, season, event_id); drops failures.
+
+    When ``use_sqlite=True``, frames are loaded from the local SQLite replay DB
+    if already present (unless ``force=True``), and any newly downloaded frames
+    are saved back to SQLite for future runs.
+    """
+    replay_conn = replays.connect_replay_db(db_path) if use_sqlite else None
+    session = None
 
     loaded = []
-    for i, g in enumerate(goals, 1):
-        print(f"[{i}/{len(goals)}] Game {g['game_id']} goal event {g['event_id']}...", end=" ")
-        try:
-            frames = fetch_sprite_json(session, g["game_id"], str(g["season"]), g["event_id"])
-        except Exception as exc:
-            print(f"Failed: {exc}")
-            continue
-        print(f"{len(frames)} frames")
-        loaded.append({**g, "frames": frames})
+    try:
+        for i, g in enumerate(goals, 1):
+            gid = int(g["game_id"])
+            eid = int(g["event_id"])
+            season = str(g["season"])
+            url = g.get("ppt_replay_url")
+            if url != url:  # pandas NaN
+                url = None
+
+            print(f"[{i}/{len(goals)}] Game {gid} goal event {eid}...", end=" ")
+            if replay_conn is not None and not force:
+                frames = replays.get_saved_replay(replay_conn, gid, eid)
+                if frames is not None:
+                    print(f"{len(frames)} frames (local sqlite)")
+                    loaded.append({**g, "frames": frames})
+                    continue
+
+            if session is None:
+                session = replays.new_session()
+            try:
+                frames = fetch_sprite_json(session, gid, season, eid, url=url)
+            except Exception as exc:
+                print(f"Failed: {exc}")
+                continue
+            if replay_conn is not None:
+                replays.save_replay(replay_conn, gid, season, eid, frames, replay_url=url)
+                print(f"{len(frames)} frames (saved to sqlite)")
+            else:
+                print(f"{len(frames)} frames")
+            loaded.append({**g, "frames": frames})
+    finally:
+        if session is not None:
+            session.close()
+        if replay_conn is not None:
+            replay_conn.close()
     return loaded
 
 
-def run_team_games(team: str, season: int, n_games: int) -> None:
-    """Animate every goal from a team's first ``n_games`` games of a season (goals from the database)."""
-    print(f"Querying database for {team}'s first {n_games} game(s) of {season}...")
-    goals = [{**g, "label": goal_label(g)} for g in get_team_goals_from_db(team.upper(), season, n_games)]
-    goals = fetch_goal_frames(goals)
-    if goals:
-        animate_goals(goals)
-    else:
-        print("No goal data to visualize.")
+def load_game_goals(
+    game_id: int,
+    season: Optional[str] = None,
+    *,
+    use_sqlite: bool = False,
+    db_path: Optional[Path | str] = None,
+    force: bool = False,
+) -> list[dict]:
+    """Load goals + frames for one game, checking local SQLite first when ``use_sqlite=True``."""
+    if use_sqlite and not force:
+        saved = get_goals_from_sqlite(game_ids=[game_id], db_path=db_path)
+        if saved:
+            print(
+                f"Loaded {len(saved)} goal(s) for game {game_id} from local SQLite "
+                f"({replays.resolve_replay_db_path(db_path)})."
+            )
+            return saved
 
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--team", help="team tri-code, e.g. NYR (reads goals from the database)")
-    parser.add_argument("--season", type=int, help="8-digit season, e.g. 20262027 (with --team)")
-    parser.add_argument("--games", type=int, default=1, help="number of the team's first games (with --team)")
-    args = parser.parse_args()
-
-    if args.team:
-        if not args.season:
-            parser.error("--season is required with --team")
-        run_team_games(args.team, args.season, args.games)
-        return
-
-    game_id = int(input(f"Game ID [{DEFAULT_GAME_ID}]: ").strip() or DEFAULT_GAME_ID)
-    season = input("Season (8-digit, e.g. 20262027): ").strip()
     if not season:
         # derive: game IDs start with the season's start year
         season = f"{str(game_id)[:4]}{int(str(game_id)[:4]) + 1}"
@@ -255,8 +275,115 @@ def main():
     print(f"Fetching goals for game {game_id} (season {season})...")
     event_ids = get_goal_event_ids(game_id)
     print(f"Found {len(event_ids)} goals: {event_ids}")
+    return fetch_goal_frames(
+        [{"game_id": game_id, "season": season, "event_id": e} for e in event_ids],
+        use_sqlite=use_sqlite,
+        db_path=db_path,
+        force=force,
+    )
 
-    goals = fetch_goal_frames([{"game_id": game_id, "season": season, "event_id": e} for e in event_ids])
+
+def run_team_games(
+    team: str,
+    season: int,
+    n_games: int,
+    *,
+    use_sqlite: bool = False,
+    db_path: Optional[Path | str] = None,
+    force: bool = False,
+) -> None:
+    """Animate every goal from a team's first ``n_games`` games of a season (goals from the database)."""
+    print(f"Querying database for {team}'s first {n_games} game(s) of {season}...")
+    goals = [{**g, "label": goal_label(g)} for g in get_team_goals_from_db(team.upper(), season, n_games)]
+    goals = fetch_goal_frames(goals, use_sqlite=use_sqlite, db_path=db_path, force=force)
+    if goals:
+        animate_goals(goals)
+    else:
+        print("No goal data to visualize.")
+
+
+def run_local_goals(
+    *,
+    game_ids: Optional[Sequence[int]] = None,
+    season: Optional[int] = None,
+    db_path: Optional[Path | str] = None,
+    limit: Optional[int] = None,
+) -> None:
+    """Animate goals stored in the local SQLite replay database."""
+    resolved = replays.resolve_replay_db_path(db_path)
+    goals = get_goals_from_sqlite(game_ids=game_ids, season=season, db_path=db_path, limit=limit)
+    print(f"Loaded {len(goals)} goal(s) from local SQLite ({resolved}).")
+    if goals:
+        animate_goals(goals)
+    else:
+        print("No matching goals found in the local SQLite database.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--team", help="team tri-code, e.g. NYR (reads goals from the Postgres database)")
+    parser.add_argument("--season", type=int, help="8-digit season, e.g. 20262027 (with --team or --local)")
+    parser.add_argument("--games", type=int, default=1, help="number of the team's first games (with --team)")
+    parser.add_argument("--game-id", type=int, nargs="+", help="one or more NHL game IDs to visualize")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="use goals/frames stored in the local SQLite replay DB (data/goal_replays.db)",
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help=f"path to local SQLite replay DB (implies --local; default: {replays.DEFAULT_REPLAY_DB})",
+    )
+    parser.add_argument("--limit", type=int, help="max number of goals to load when using --local alone")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-download frames from NHL.com even if already saved in SQLite",
+    )
+    args = parser.parse_args()
+    use_sqlite = args.local or args.db is not None
+
+    if args.team:
+        if not args.season:
+            parser.error("--season is required with --team")
+        run_team_games(
+            args.team,
+            args.season,
+            args.games,
+            use_sqlite=use_sqlite,
+            db_path=args.db,
+            force=args.force,
+        )
+        return
+
+    if args.game_id:
+        season_str = str(args.season) if args.season else None
+        goals = []
+        for gid in args.game_id:
+            goals.extend(
+                load_game_goals(
+                    gid,
+                    season=season_str,
+                    use_sqlite=use_sqlite,
+                    db_path=args.db,
+                    force=args.force,
+                )
+            )
+        if goals:
+            animate_goals(goals)
+        else:
+            print("No goal data to visualize.")
+        return
+
+    if use_sqlite:
+        run_local_goals(season=args.season, db_path=args.db, limit=args.limit)
+        return
+
+    game_id = int(input(f"Game ID [{DEFAULT_GAME_ID}]: ").strip() or DEFAULT_GAME_ID)
+    season = input("Season (8-digit, e.g. 20262027): ").strip() or None
+    goals = load_game_goals(game_id, season=season, use_sqlite=False)
     if goals:
         animate_goals(goals)
     else:

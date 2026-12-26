@@ -234,3 +234,92 @@ def games_missing_plays(conn: psycopg.Connection, start_date: str, end_date: str
         (start_date, end_date, list(FINAL_STATES)),
     ).fetchall()
     return [r[0] for r in rows]
+
+
+_GOAL_QUERY_COLUMNS = [
+    "game_id", "season", "game_date", "home_team_id", "away_team_id",
+    "home", "away", "event_id", "sort_order", "period", "period_type",
+    "time_in_period", "home_defending_side", "event_owner_team_id",
+    "team", "x_coord", "y_coord", "zone_code", "shot_type",
+    "ppt_replay_url", "away_score", "home_score",
+]
+
+_GOAL_SELECT_SQL = """
+select g.id as game_id, g.season, g.game_date,
+       g.home_team_id, g.away_team_id,
+       h.tri_code as home, a.tri_code as away,
+       p.event_id, p.sort_order, p.period, p.period_type,
+       p.time_in_period, p.home_defending_side,
+       p.event_owner_team_id, o.tri_code as team,
+       p.x_coord, p.y_coord, p.zone_code, p.shot_type,
+       p.ppt_replay_url,
+       (p.details ->> 'awayScore')::int as away_score,
+       (p.details ->> 'homeScore')::int as home_score
+from plays p
+join games g on g.id = p.game_id
+join teams h on h.id = g.home_team_id
+join teams a on a.id = g.away_team_id
+left join teams o on o.id = p.event_owner_team_id
+"""
+
+
+def game_goals(
+    conn: psycopg.Connection,
+    game_ids: int | Sequence[int],
+) -> pd.DataFrame:
+    """Return goal plays (with teams, defending side, and replay URL) for one or more games."""
+    ids = [int(game_ids)] if isinstance(game_ids, int) else [int(gid) for gid in game_ids]
+    if not ids:
+        return pd.DataFrame(columns=_GOAL_QUERY_COLUMNS)
+    return query_df(
+        conn,
+        _GOAL_SELECT_SQL
+        + """
+        where p.game_id = any(%s) and p.type_desc_key = 'goal'
+        order by g.start_time_utc, g.id, p.sort_order
+        """,
+        (ids,),
+    )
+
+
+def goals_for_replays(
+    conn: psycopg.Connection,
+    *,
+    game_ids: Optional[Sequence[int]] = None,
+    season: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    team: Optional[str] = None,
+    limit: Optional[int] = None,
+) -> pd.DataFrame:
+    """Return goals that have a ``ppt_replay_url`` matching the given filters."""
+    clauses = ["p.type_desc_key = 'goal'", "p.ppt_replay_url is not null"]
+    params: list[Any] = []
+    if game_ids is not None:
+        ids = [int(gid) for gid in game_ids]
+        if not ids:
+            return pd.DataFrame(columns=_GOAL_QUERY_COLUMNS)
+        clauses.append("p.game_id = any(%s)")
+        params.append(ids)
+    if season is not None:
+        clauses.append("g.season = %s")
+        params.append(int(season))
+    if start_date is not None:
+        clauses.append("g.game_date >= %s")
+        params.append(start_date)
+    if end_date is not None:
+        clauses.append("g.game_date <= %s")
+        params.append(end_date)
+    if team is not None:
+        clauses.append("%s in (h.tri_code, a.tri_code)")
+        params.append(team.upper())
+
+    sql = (
+        _GOAL_SELECT_SQL
+        + "where " + " and ".join(clauses)
+        + "\norder by g.start_time_utc, g.id, p.sort_order"
+    )
+    if limit is not None:
+        sql += "\nlimit %s"
+        params.append(int(limit))
+    return query_df(conn, sql, params)
